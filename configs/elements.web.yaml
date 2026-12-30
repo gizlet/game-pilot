@@ -1,0 +1,37 @@
+# Elements (《元素》) via headless WebPlayer (works immediately without GizletBridge!)
+duration_sec: 90
+
+backend:
+  type: web-player
+  url: https://gizlet.io/play/github.com/sid9017/element
+  boot_wait_sec: 4.0
+  boot_taps_a: 2
+  capture_video: false
+
+reflex:
+  width: 448
+  height: 336
+  default_ttl_ms: 600
+
+brain:
+  type: none            # Switch to agy | codex | claude | gemini when installed
+  interval_sec: 4.5
+
+game:
+  name: Elements (元素)
+  initial_goal: 操控黑色小流体沿山谷道路探索，靠近发光石灯、石门或机关。
+  controls_summary: "方向键移动；A 交互/长按冲刺；B 跳跃；L1/R1 切换元素形态。"
+  actions:
+    - { name: LEFT, description: 往屏幕左边移动, buttons: [left] }
+    - { name: RIGHT, description: 往屏幕右边移动, buttons: [right] }
+    - { name: UP, description: 往屏幕上方移动, buttons: [up] }
+    - { name: DOWN, description: 往屏幕下方移动, buttons: [down] }
+    - { name: UP_RIGHT, description: 往屏幕右上方移动, buttons: [up, right] }
+    - { name: UP_LEFT, description: 往屏幕左上方移动, buttons: [up, left] }
+    - { name: INTERACT, description: 按 A 键交互或确认, buttons: [a], presses: [a], hold_ms: 140 }
+    - { name: JUMP, description: 按 B 键跳跃或取消, buttons: [b], presses: [b], hold_ms: 140 }
+
+output:
+  dir: ./runs/elements-web
+  save_keyframes: true
+  keyframe_every_n: 4

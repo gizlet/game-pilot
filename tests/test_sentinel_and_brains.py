@@ -1,0 +1,145 @@
+"""Tests for VisualSentinel and pluggable multi-CLI System-2 strategist."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+from game_pilot.brains import HistoryFrame
+from game_pilot.brains.cli import (
+    CliStrategist,
+    build_cli_command,
+    extract_json_object,
+    parse_strategy_plan,
+)
+from game_pilot.config import BrainConfig, SentinelConfig
+from game_pilot.sentinel import VisualSentinel
+
+
+def test_visual_sentinel_detects_stuck_and_scene_change() -> None:
+    sentinel = VisualSentinel(
+        SentinelConfig(stuck_threshold=2.0, stuck_sec=1.5, scene_change_threshold=25.0)
+    )
+    dark = Image.new("RGB", (128, 96), (20, 20, 25))
+    bright = Image.new("RGB", (128, 96), (220, 230, 240))
+
+    r0 = sentinel.observe(dark, 0.0)
+    assert not r0.is_stuck and not r0.scene_changed
+
+    r1 = sentinel.observe(dark, 0.8)
+    assert not r1.is_stuck
+
+    r2 = sentinel.observe(dark, 2.4)
+    assert r2.is_stuck and r2.stuck_for_sec >= 1.5
+
+    r3 = sentinel.observe(bright, 2.7)
+    assert r3.scene_changed
+    assert not r3.is_stuck
+
+
+def test_cli_command_builders_for_all_adapters(tmp_path: Path) -> None:
+    pf = tmp_path / "p.txt"
+    im = tmp_path / "f.jpg"
+    of = tmp_path / "o.txt"
+
+    argv_codex, stdin_c, reads_c = build_cli_command(
+        BrainConfig(type="codex", model="gpt-5"),
+        prompt_text="hello",
+        prompt_file=pf,
+        image_file=im,
+        output_file=of,
+    )
+    assert argv_codex[:4] == ["codex", "exec", "-i", str(im)]
+    assert "-m" in argv_codex and stdin_c == "hello" and reads_c is True
+
+    argv_agy, stdin_a, reads_a = build_cli_command(
+        BrainConfig(type="agy"),
+        prompt_text="hello",
+        prompt_file=pf,
+        image_file=im,
+        output_file=of,
+    )
+    assert argv_agy[0] == "agy" and "-p" in argv_agy and stdin_a is None and not reads_a
+
+    argv_claude, _, _ = build_cli_command(
+        BrainConfig(type="claude"),
+        prompt_text="hello",
+        prompt_file=pf,
+        image_file=im,
+        output_file=of,
+    )
+    assert argv_claude[:4] == ["claude", "-p", "--output-format", "text"]
+
+    argv_gemini, _, _ = build_cli_command(
+        BrainConfig(type="gemini"),
+        prompt_text="hello",
+        prompt_file=pf,
+        image_file=im,
+        output_file=of,
+    )
+    assert argv_gemini[0] == "gemini" and "-p" in argv_gemini
+
+
+def test_extract_json_handles_fenced_and_noisy_output() -> None:
+    noisy = 'Thinking...\n```json\n{"goal": "往右走进传送门", "mode": "explore"}\n```\nDone.'
+    obj = extract_json_object(noisy)
+    assert obj is not None
+    assert obj["goal"] == "往右走进传送门"
+
+    plan = parse_strategy_plan(
+        '{"goal": "打开菜单", "macro": [{"buttons": ["a"], "duration_ms": 150}]}',
+        fallback_goal="old",
+        latency_ms=42.0,
+    )
+    assert plan.goal == "打开菜单"
+    assert len(plan.macro) == 1
+    assert plan.macro[0].buttons == ["a"]
+
+
+async def test_cli_strategist_runs_custom_cli_subprocess(tmp_path: Path) -> None:
+    stub = tmp_path / "stub_brain.py"
+    stub.write_text(
+        "import json, pathlib, sys\n"
+        "img = pathlib.Path(sys.argv[1])\n"
+        "out = pathlib.Path(sys.argv[2])\n"
+        "assert img.exists() and img.stat().st_size > 100\n"
+        "out.write_text(json.dumps({\n"
+        "  'goal': '去右侧点亮石灯',\n"
+        "  'mode': 'puzzle',\n"
+        "  'reflex_hint': '往屏幕右边移动',\n"
+        "  'macro': [{'buttons': ['a'], 'presses': ['a'], 'duration_ms': 120}],\n"
+        "  'highlight_title': '发现蓝色石灯',\n"
+        "  'highlight_tag': 'discovery',\n"
+        "  'journal_note': '刚看到右边亮起一座蓝光石灯！'\n"
+        "}, ensure_ascii=False), encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+
+    cfg = BrainConfig(
+        type="custom",
+        command=[sys.executable, str(stub), "{image_file}", "{output_file}"],
+        timeout_sec=10.0,
+    )
+    strategist = CliStrategist(cfg)
+    history = [
+        HistoryFrame(
+            t_sec=0.5, seq=1, action="RIGHT", image=Image.new("RGB", (160, 120), (40, 80, 120))
+        ),
+        HistoryFrame(
+            t_sec=1.0, seq=2, action="RIGHT", image=Image.new("RGB", (160, 120), (60, 90, 140))
+        ),
+    ]
+    plan = await strategist.plan(
+        game_name="Elements",
+        controls_summary="dpad + A/B",
+        current_goal="探索山谷",
+        trigger_reason="定期规划",
+        history=history,
+        journal=[],
+    )
+    assert plan is not None
+    assert plan.goal == "去右侧点亮石灯"
+    assert plan.highlight_title == "发现蓝色石灯"
+    assert len(plan.macro) == 1
+    assert plan.journal_note.startswith("刚看到")
