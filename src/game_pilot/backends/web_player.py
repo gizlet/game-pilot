@@ -154,6 +154,7 @@ class WebPlayerBackend(GameBackend):
         self._cdp: Any = None
         self._clip: dict[str, float] | None = None
         self._held_keys: set[str] = set()
+        self._pulsing_keys: set[str] = set()
         self._tap_tasks: set[asyncio.Task[None]] = set()
         self._seq = 0
         self._ffmpeg_proc: subprocess.Popen[bytes] | None = None
@@ -412,6 +413,9 @@ class WebPlayerBackend(GameBackend):
 
     async def _pulse_key_async(self, key: str, hold_ms: int) -> None:
         assert self._page is not None
+        if key in self._pulsing_keys:
+            return
+        self._pulsing_keys.add(key)
         # Stretch button hold duration proportionally in slow-mo so the game sees the same
         # virtual hold duration as at 1.0x!
         scaled_s = max(0.05, (hold_ms / 1000.0) / max(0.1, self._active_time_scale))
@@ -419,6 +423,7 @@ class WebPlayerBackend(GameBackend):
             await self._page.keyboard.down(key)
             await asyncio.sleep(min(3.0, scaled_s))
         finally:
+            self._pulsing_keys.discard(key)
             if key not in self._held_keys:
                 with contextlib.suppress(Exception):
                     await self._page.keyboard.up(key)
