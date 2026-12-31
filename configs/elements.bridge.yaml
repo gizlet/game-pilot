@@ -1,0 +1,51 @@
+# Elements (《元素》) via macOS GizletBridge (Topic #243, 100% background & zero focus steal)
+duration_sec: 120
+
+backend:
+  type: gizlet-bridge
+  endpoint: http://127.0.0.1:17777
+  app_id: io.gizlet.element
+  stream_width: 448
+  stream_height: 336
+  stream_fps: 15
+  target_fps: 60
+  time_scale: 1.0
+  capture_video: true
+  capture_audio: true
+  mute_local_audio: true
+
+reflex:
+  # Auto-discovers ~/Downloads/game-pilot-models/qwen3.5-4b-4bit or downloads from HF
+  width: 448
+  height: 336
+  default_ttl_ms: 600
+
+brain:
+  type: agy             # agy | codex | claude | gemini | custom | none
+  interval_sec: 4.5
+  timeout_sec: 45.0
+
+sentinel:
+  stuck_threshold: 2.0
+  stuck_sec: 1.8
+  scene_change_threshold: 22.0
+
+game:
+  name: Elements (元素)
+  initial_goal: 操控黑色小流体沿山谷道路探索，靠近发光石灯、水精灵或机关并解谜。
+  controls_summary: "方向键移动；A 交互/长按冲刺；B 跳跃/二段跳/风形态上升；L1/R1 切换原初黑质与水/风/火/土形态；Y 开关地图。"
+  actions:
+    - { name: LEFT, description: 往屏幕左边移动, buttons: [left] }
+    - { name: RIGHT, description: 往屏幕右边移动, buttons: [right] }
+    - { name: UP, description: 往屏幕上方移动, buttons: [up] }
+    - { name: DOWN, description: 往屏幕下方移动, buttons: [down] }
+    - { name: UP_RIGHT, description: 往屏幕右上方移动, buttons: [up, right] }
+    - { name: UP_LEFT, description: 往屏幕左上方移动, buttons: [up, left] }
+    - { name: INTERACT, description: 按 A 键交互或冲刺, buttons: [a], presses: [a], hold_ms: 140 }
+    - { name: JUMP, description: 按 B 键跳跃或二段跳, buttons: [b], presses: [b], hold_ms: 140 }
+    - { name: NEXT_FORM, description: 按 R1 切换下一个元素形态, buttons: [r1], presses: [r1], hold_ms: 100 }
+
+output:
+  dir: ./runs/elements-bridge
+  save_keyframes: true
+  keyframe_every_n: 5

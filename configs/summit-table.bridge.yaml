@@ -1,0 +1,44 @@
+# Summit Table (《巅峰牌桌》德州扑克) via macOS GizletBridge (100% background, 60fps MP4)
+# Turn-based strategy profile: uses local Qwen3.5-4B tactical strategist (brain.type: local-mlx)
+# to read hole cards, community board, pot odds & highlighted buttons, emit multi-step Fold/Call/Raise
+# macros, and write live first-person poker commentary into journal.md!
+duration_sec: 120
+
+backend:
+  type: gizlet-bridge
+  endpoint: http://127.0.0.1:17777
+  app_id: games.summit-table.championship
+  stream_width: 640
+  stream_height: 480
+  stream_fps: 15
+  target_fps: 60
+  time_scale: 1.0
+  capture_video: true
+  capture_codec: h264
+  capture_audio: true
+  mute_local_audio: true
+  boot_wait_sec: 1.2
+
+reflex:
+  enabled: false
+
+brain:
+  type: local-mlx       # Or switch to agy | codex | claude | gemini for cloud/CLI reasoning
+  interval_sec: 1.6
+  timeout_sec: 30.0
+
+sentinel:
+  stuck_threshold: 1.5
+  stuck_sec: 3.5
+  scene_change_threshold: 25.0
+
+game:
+  name: Summit Table (巅峰牌桌 · 德州扑克)
+  initial_goal: 在《巅峰牌桌》主菜单选择『自己玩』进入单人九人决赛桌；坐上牌桌后，认真评估自己的两张底牌、公共牌、牌型提示、底池与筹码，在弃牌/过牌/跟注/下注/加注/全下之间做出真正聪明的德州扑克决策。
+  controls_summary: "方向键 left/right 在底部三个行动按钮（左『弃牌』、中『过牌/跟注/全下跟注』、右『下注/加注』）或弹窗按钮间切换高亮；按 a 确认当前黄色高亮按钮；按 b 返回取消。"
+
+output:
+  dir: ./runs/summit-table-bridge
+  save_keyframes: true
+  keyframe_every_n: 12
+  max_contact_frames: 24

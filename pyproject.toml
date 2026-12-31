@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "game-pilot"
+version = "0.1.0"
+description = "Dual-brain AI game player and headless 60fps capture agent for Gizlet OS and web games"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [{ name = "Gizlet Contributors" }]
+keywords = ["gizlet", "ai-agent", "mlx", "game-playing", "screencapturekit", "qwen"]
+dependencies = [
+  "httpx>=0.27",
+  "numpy>=1.26",
+  "pillow>=10.0",
+  "pyyaml>=6.0",
+  "websockets>=13.0",
+]
+
+[project.optional-dependencies]
+mlx = [
+  "mlx>=0.32.2",
+  "mlx-vlm>=0.7.1",
+  "huggingface-hub>=0.27",
+]
+web = [
+  "playwright>=1.48",
+]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.8",
+]
+
+[project.scripts]
+game-pilot = "game_pilot.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/game_pilot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]

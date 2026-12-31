@@ -1,0 +1,40 @@
+# Sunskip Tennis (《闪拍网球》) via GizletBridge with 0.4x slow-mo for pro-level rallies!
+duration_sec: 90
+
+backend:
+  type: gizlet-bridge
+  endpoint: http://127.0.0.1:17777
+  app_id: io.gizlet.idy.sunskip-tennis
+  stream_width: 448
+  stream_height: 336
+  stream_fps: 20
+  target_fps: 60
+  time_scale: 0.4       # Play at 0.4x clock (~7-10 visual decisions per rally shot), replay at 1.0x!
+  capture_video: true
+  capture_audio: true
+  mute_local_audio: true
+
+reflex:
+  width: 448
+  height: 336
+  default_ttl_ms: 500
+
+brain:
+  type: none
+
+game:
+  name: Sunskip Tennis (闪拍网球)
+  initial_goal: 看清蓝色球场上的黄色网球与地面黄色落点圈，及时跑位并挥拍回球得分。
+  controls_summary: "方向键移位；A 发球/上旋抽球；B 削球；R1 冲刺扑救；L1 时缓/必杀。"
+  actions:
+    - { name: SERVE_OR_SWING, description: 画面提示发球或球贴近身旁时按 A 挥拍, buttons: [a], presses: [a], hold_ms: 100 }
+    - { name: MOVE_LEFT, description: 球或黄色落点圈在角色左边，往屏幕左边跑, buttons: [left] }
+    - { name: MOVE_RIGHT, description: 球或黄色落点圈在角色右边，往屏幕右边跑, buttons: [right] }
+    - { name: MOVE_LEFT_SWING, description: 球在角色左前方不远处，往左跑并按 A 挥拍, buttons: [left, a], presses: [a], hold_ms: 85 }
+    - { name: MOVE_RIGHT_SWING, description: 球在角色右前方不远处，往右跑并按 A 挥拍, buttons: [right, a], presses: [a], hold_ms: 85 }
+    - { name: WAIT, description: 回合结束弹窗或等待发球，停手等待, buttons: [] }
+
+output:
+  dir: ./runs/sunskip-tennis-bridge
+  save_keyframes: true
+  keyframe_every_n: 4
