@@ -262,9 +262,12 @@ class WebPlayerBackend(GameBackend):
         output_path.parent.mkdir(parents=True, exist_ok=True)
         out_path = output_path.resolve()
 
-        # When running in slow-mo (e.g. time_scale=0.35), remap wall-clock PTS back to
-        # smooth 1.0x real-time playback speed: setpts=(PTS-STARTPTS)*time_scale.
+        # When running in slow-mo (e.g. time_scale=0.30), remap wall-clock PTS back to
+        # smooth 1.0x real-time playback speed: setpts=(PTS-STARTPTS)*time_scale, and
+        # emit CFR at the resulting effective frame rate (up to 60 fps) so no captured
+        # slow-mo frames are quantized down to ffmpeg's 25 fps image2pipe default.
         scale = self._active_time_scale
+        out_fps = min(60, max(24, int(round(max(5, int(self.cfg.stream_fps)) / max(0.1, scale)))))
         vf_parts: list[str] = [
             f"setpts=(PTS-STARTPTS)*{scale:.6f}",
             "scale=trunc(iw/2)*2:trunc(ih/2)*2",
@@ -286,7 +289,9 @@ class WebPlayerBackend(GameBackend):
             "-vf",
             ",".join(vf_parts),
             "-fps_mode",
-            "vfr",
+            "cfr",
+            "-r",
+            str(out_fps),
             "-c:v",
             "libx264",
             "-preset",
