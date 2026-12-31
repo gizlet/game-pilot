@@ -46,15 +46,14 @@ class LocalMlxStrategist(Strategist):
         history: list[HistoryFrame],
         journal: list[str],
     ) -> str:
-        recent_actions = ", ".join(f"{h.t_sec:.1f}s:{h.action}" for h in history[-4:]) or "无"
-        recent_notes = "\n".join(f"- {n}" for n in journal[-3:]) or "（刚开始）"
         ctrl = controls_summary or "方向键 up/down/left/right，确认 a，返回 b，菜单 start"
+        # Intentionally do NOT feed self-generated journal history back to a 4B VLM,
+        # otherwise text continuation inertia can override fresh visual perception.
+        _ = (trigger_reason, history, journal)
         return (
-            f"你是正在操控手柄玩《{game_name}》的策略玩家。\n"
+            f"你是正在操控手柄玩《{game_name}》的策略玩家，只能根据眼前这张最新画面做判断。\n"
             f"手柄按键：{ctrl}\n"
-            f"当前目标：{current_goal}\n"
-            f"最近动作：{recent_actions}\n"
-            f"最近笔记：\n{recent_notes}\n\n"
+            f"总目标：{current_goal}\n\n"
             "请仔细阅读画面中的中文文字、扑克牌面（如果有）、以及黄色高亮框目前停在哪个按钮上，"
             "然后严格只输出一个 JSON 对象（不要代码块、不要多余文字）：\n"
             "{\n"
