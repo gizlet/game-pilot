@@ -420,8 +420,14 @@ class WebPlayerBackend(GameBackend):
         if self.cfg.chrome_path and Path(self.cfg.chrome_path).exists():
             launch_kwargs["executable_path"] = self.cfg.chrome_path
         self._browser = await self._pw.chromium.launch(**launch_kwargs)
+        vp_w, vp_h = 640, 760
+        if self.cfg.window_size and "x" in self.cfg.window_size.lower():
+            parts = self.cfg.window_size.lower().split("x", 1)
+            with contextlib.suppress(ValueError):
+                vp_w = max(320, int(parts[0].strip()))
+                vp_h = max(240, int(parts[1].strip()))
         self._context = await self._browser.new_context(
-            viewport={"width": 640, "height": 760},
+            viewport={"width": vp_w, "height": vp_h},
             device_scale_factor=1,
         )
         if self.cfg.time_scale and abs(float(self.cfg.time_scale) - 1.0) > 1e-3:
