@@ -375,14 +375,22 @@ class WebPlayerBackend(GameBackend):
         self._ffmpeg_proc = None
         err_text = ""
         if proc is not None:
-            if proc.stdin is not None and not proc.stdin.closed:
+            if proc.stdin is not None:
                 with contextlib.suppress(Exception):
-                    proc.stdin.close()
+                    if not proc.stdin.closed:
+                        proc.stdin.flush()
+                        proc.stdin.close()
+                # Detach closed stdin before communicate() so Python does not raise
+                # ValueError("flush of closed file") and prematurely SIGKILL ffmpeg
+                # before it writes the MP4 moov atom.
+                proc.stdin = None
             try:
-                _, stderr_bytes = proc.communicate(timeout=20)
-                err_text = stderr_bytes.decode("utf-8", errors="ignore").strip()
+                _, stderr_bytes = proc.communicate(timeout=25)
+                err_text = (stderr_bytes or b"").decode("utf-8", errors="ignore").strip()
             except Exception:
                 proc.kill()
+                with contextlib.suppress(Exception):
+                    proc.wait(timeout=5)
         out_path = self._capture_output_path
         self._capture_output_path = None
         ok = out_path is not None and out_path.exists() and out_path.stat().st_size > 0

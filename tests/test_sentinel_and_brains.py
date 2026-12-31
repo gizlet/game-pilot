@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from game_pilot.analytics import analyze_run
@@ -180,3 +181,81 @@ def test_analyze_run_computes_visual_and_control_math(tmp_path: Path) -> None:
     assert rep["control_math"]["distinct_combos"] == 3
     assert rep["control_math"]["action_entropy_bits"] > 1.5
     assert (tmp_path / "analytics.json").is_file()
+
+
+@pytest.mark.asyncio
+async def test_web_player_stop_capture_flushes_valid_mp4(tmp_path: Path) -> None:
+    import io
+    import shutil
+    import subprocess
+
+    from game_pilot.backends.web_player import WebPlayerBackend
+    from game_pilot.config import BackendConfig
+
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        pytest.skip("ffmpeg/ffprobe not available")
+
+    backend = WebPlayerBackend(BackendConfig(type="web-player", time_scale=0.35))
+    backend._active_time_scale = 0.35
+    out_mp4 = tmp_path / "slowmo_test.mp4"
+    backend._capture_output_path = out_mp4
+    backend._screencast_active = True
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-use_wallclock_as_timestamps",
+        "1",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "mjpeg",
+        "-i",
+        "-",
+        "-vf",
+        "setpts=(PTS-STARTPTS)*0.350000,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        "-fps_mode",
+        "vfr",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        str(out_mp4),
+    ]
+    proc = subprocess.Popen(
+        cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+    )
+    backend._ffmpeg_proc = proc
+    assert proc.stdin is not None
+    for idx in range(6):
+        buf = io.BytesIO()
+        Image.new("RGB", (160, 120), (idx * 35, 80, 200)).save(buf, format="JPEG")
+        proc.stdin.write(buf.getvalue())
+        proc.stdin.flush()
+        backend._screencast_frames += 1
+
+    res = await backend.stop_capture()
+    assert res["supported"] is True
+    assert res["bytes"] > 500
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "csv=p=0",
+            str(out_mp4),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0
+    assert "h264" in probe.stdout

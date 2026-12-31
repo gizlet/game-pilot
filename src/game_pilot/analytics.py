@@ -239,7 +239,7 @@ def analyze_run(run_dir: str | Path, *, video_path: str | Path | None = None) ->
     max_possible_ent = math.log2(max(2, len(action_counter)))
     action_diversity_norm = round(action_entropy / max_possible_ent, 3) if total_inputs else 0.0
 
-    duration_s = float(meta.get("duration_sec") or video_info.get("duration_sec") or 1.0)
+    duration_s = float(video_info.get("duration_sec") or meta.get("duration_sec") or 1.0)
     apm = round((active_inputs / max(0.5, duration_s)) * 60.0, 1)
 
     # Focus / Engagement Index (0..100): blends active visual flow, input cadence, and diversity
