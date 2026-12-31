@@ -3,7 +3,7 @@ duration_sec: 120
 
 backend:
   type: gizlet-bridge
-  endpoint: http://127.0.0.1:7890
+  endpoint: http://127.0.0.1:17777
   app_id: io.gizlet.element
   stream_width: 448
   stream_height: 336
@@ -11,6 +11,8 @@ backend:
   target_fps: 60
   time_scale: 1.0
   capture_video: true
+  capture_audio: true
+  mute_local_audio: true
 
 reflex:
   # Auto-discovers ~/Downloads/game-pilot-models/qwen3.5-4b-4bit or downloads from HF

@@ -74,29 +74,39 @@ class GamePilotLoop:
 
                 # Harvest completed async System-2 plan without ever stalling the reflex loop.
                 if brain_task is not None and brain_task.done():
-                    with contextlib.suppress(Exception):
+                    try:
                         plan = brain_task.result()
-                        if plan is not None:
-                            current_goal = plan.goal or current_goal
-                            current_mode = plan.mode or current_mode
-                            reflex_hint = plan.reflex_hint
-                            if plan.macro:
-                                macro_queue.extend(plan.macro)
-                            if plan.journal_note:
-                                journal.append(plan.journal_note)
-                                self.recorder.record_journal(elapsed, plan.journal_note)
-                            if plan.highlight_title:
-                                self.recorder.record_highlight(
-                                    HighlightEvent(
-                                        t_sec=round(elapsed, 2),
-                                        frame_seq=history[-1].seq if history else 0,
-                                        tag=plan.highlight_tag or current_mode,
-                                        title=plan.highlight_title,
-                                        note=plan.journal_note,
-                                    )
+                    except Exception as exc:
+                        self.recorder.record_trace(
+                            {
+                                "tick": tick,
+                                "t_sec": round(elapsed, 3),
+                                "source": "brain_error",
+                                "error": f"{type(exc).__name__}: {exc}",
+                            }
+                        )
+                        plan = None
+                    if plan is not None:
+                        current_goal = plan.goal or current_goal
+                        current_mode = plan.mode or current_mode
+                        reflex_hint = plan.reflex_hint
+                        if plan.macro:
+                            macro_queue.extend(plan.macro)
+                        if plan.journal_note:
+                            journal.append(plan.journal_note)
+                            self.recorder.record_journal(elapsed, plan.journal_note)
+                        if plan.highlight_title:
+                            self.recorder.record_highlight(
+                                HighlightEvent(
+                                    t_sec=round(elapsed, 2),
+                                    frame_seq=history[-1].seq if history else 0,
+                                    tag=plan.highlight_tag or current_mode,
+                                    title=plan.highlight_title,
+                                    note=plan.journal_note,
                                 )
-                            if plan.should_stop:
-                                stop_requested = True
+                            )
+                        if plan.should_stop:
+                            stop_requested = True
                     brain_task = None
 
                 t_tick0 = time.perf_counter()
@@ -106,7 +116,11 @@ class GamePilotLoop:
 
                 # Decide whether to wake System-2 in the background.
                 trigger_reason = ""
-                if not isinstance(self.strategist, NullStrategist) and brain_task is None:
+                if (
+                    not isinstance(self.strategist, NullStrategist)
+                    and brain_task is None
+                    and not macro_queue
+                ):
                     if srep.is_stuck:
                         trigger_reason = (
                             f"画面已连续静止 {srep.stuck_for_sec:.1f}s（疑似卡墙或等待确认）"
@@ -125,7 +139,9 @@ class GamePilotLoop:
                                 note=f"diff={srep.diff_score}",
                             )
                         )
-                    elif t_now - last_brain_launch >= self.cfg.brain.interval_sec and history:
+                    elif t_now - last_brain_launch >= self.cfg.brain.interval_sec and (
+                        history or not self.cfg.reflex.enabled
+                    ):
                         trigger_reason = "定期战略复盘与下一步规划"
 
                     if trigger_reason:
@@ -181,6 +197,8 @@ class GamePilotLoop:
                         }
                     )
                     await asyncio.sleep(step.duration_ms / 1000.0)
+                    # Brief inter-step release gap so edge-triggered UI menus see discrete clicks.
+                    await asyncio.sleep(0.14)
                 elif self.reflex is not None and self.cfg.reflex.enabled:
                     dec = await self.reflex.decide(
                         frame.image,

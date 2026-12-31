@@ -17,6 +17,7 @@ from game_pilot.backends.gzfr_headless import GzfrHeadlessBackend
 from game_pilot.backends.web_player import WebPlayerBackend
 from game_pilot.brains import NullStrategist, Strategist
 from game_pilot.brains.cli import CliStrategist, detect_available_clis
+from game_pilot.brains.local_mlx import LocalMlxStrategist
 from game_pilot.config import PilotConfig, load_config
 from game_pilot.loop import GamePilotLoop
 from game_pilot.recorder import export_highlight_clips
@@ -39,6 +40,8 @@ def _build_strategist(cfg: PilotConfig) -> Strategist:
     kind = cfg.brain.type.strip().lower()
     if kind in ("", "none", "off", "disabled"):
         return NullStrategist()
+    if kind in ("local-mlx", "mlx"):
+        return LocalMlxStrategist(cfg.brain)
     return CliStrategist(cfg.brain)
 
 
@@ -48,6 +51,14 @@ def _cmd_play(args: argparse.Namespace) -> int:
         cfg.backend.type = args.backend
     if args.endpoint:
         cfg.backend.endpoint = args.endpoint
+    if args.unix_socket:
+        cfg.backend.unix_socket = args.unix_socket
+    if args.token:
+        cfg.backend.token = args.token
+    if args.token_file:
+        cfg.backend.token_file = args.token_file
+    if args.headless:
+        cfg.backend.headless = True
     if args.app_id:
         cfg.backend.app_id = args.app_id
     if args.url:
@@ -161,14 +172,20 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["gizlet-bridge", "gzfr-headless", "web-player"],
         help="Override backend type",
     )
-    p_play.add_argument("--endpoint", help="GizletBridge HTTP endpoint")
+    p_play.add_argument("--endpoint", help="GizletBridge HTTP endpoint (default http://127.0.0.1:17777)")
+    p_play.add_argument("--unix-socket", help="GizletBridge Unix socket path")
+    p_play.add_argument("--token", help="GizletBridge Bearer auth token")
+    p_play.add_argument("--token-file", help="Path to GizletBridge bridge.token file")
+    p_play.add_argument(
+        "--headless", action="store_true", help="Launch hosted .wasm in headless mode"
+    )
     p_play.add_argument("--app-id", help="Gizlet app ID for GizletBridge")
     p_play.add_argument("--url", help="Game URL for web-player backend")
     p_play.add_argument("--cartridge", help=".wasm cartridge path for gzfr-headless backend")
     p_play.add_argument(
         "--brain",
-        choices=["agy", "codex", "claude", "gemini", "custom", "none"],
-        help="System-2 local CLI strategist",
+        choices=["agy", "codex", "claude", "gemini", "local-mlx", "custom", "none"],
+        help="System-2 strategist (local CLI or local-mlx Qwen3.5-4B)",
     )
     p_play.add_argument("--model", help="Local path or HuggingFace repo ID for Qwen3.5-4B-MLX-4bit")
     p_play.add_argument("--duration", type=float, help="Session duration in seconds")

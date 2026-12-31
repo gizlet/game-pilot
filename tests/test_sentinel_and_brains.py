@@ -13,7 +13,9 @@ from game_pilot.brains.cli import (
     extract_json_object,
     parse_strategy_plan,
 )
-from game_pilot.config import BrainConfig, SentinelConfig
+from game_pilot.brains.local_mlx import LocalMlxStrategist
+from game_pilot.cli import _build_strategist
+from game_pilot.config import BrainConfig, PilotConfig, SentinelConfig
 from game_pilot.sentinel import VisualSentinel
 
 
@@ -143,3 +145,19 @@ async def test_cli_strategist_runs_custom_cli_subprocess(tmp_path: Path) -> None
     assert plan.highlight_title == "发现蓝色石灯"
     assert len(plan.macro) == 1
     assert plan.journal_note.startswith("刚看到")
+
+
+def test_local_mlx_strategist_builder_and_prompt() -> None:
+    cfg = PilotConfig(brain=BrainConfig(type="local-mlx"))
+    strat = _build_strategist(cfg)
+    assert isinstance(strat, LocalMlxStrategist)
+    prompt = strat._build_prompt(
+        game_name="Summit Table",
+        controls_summary="left/right/a/b",
+        current_goal="合理弃牌或加注",
+        trigger_reason="轮到自己行动",
+        history=[],
+        journal=["第1手过牌"],
+    )
+    assert "Summit Table" in prompt
+    assert "确认全下" in prompt

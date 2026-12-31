@@ -5,6 +5,8 @@ import asyncio
 import base64
 import contextlib
 import io
+import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -38,7 +40,8 @@ class WebPlayerBackend(GameBackend):
     """Drives a gizlet.io/play/... web cartridge inside headless Chromium via Playwright.
 
     Zero focus stealing, cross-platform, and ready to test immediately against live
-    WASM games (Elements, Fishon, Dungeon Six, Sunskip Tennis, etc.).
+    WASM games (Elements, Fishon, Dungeon Six, Sunskip Tennis, Baseline Atlas, etc.).
+    Supports real-time MP4 recording via Chromium CDP `Page.startScreencast` -> system `ffmpeg`.
     """
 
     def __init__(self, config: BackendConfig) -> None:
@@ -52,6 +55,13 @@ class WebPlayerBackend(GameBackend):
         self._held_keys: set[str] = set()
         self._tap_tasks: set[asyncio.Task[None]] = set()
         self._seq = 0
+        self._ffmpeg_proc: subprocess.Popen[bytes] | None = None
+        self._capture_output_path: Path | None = None
+        self._screencast_frames = 0
+        self._screencast_active = False
+        self._capture_task: asyncio.Task[None] | None = None
+        self._latest_frame: FramePacket | None = None
+        self._frame_event = asyncio.Event()
 
     async def start(self) -> None:
         if not self.cfg.url:
@@ -85,11 +95,11 @@ class WebPlayerBackend(GameBackend):
         self._page = await self._context.new_page()
         await self._page.goto(self.cfg.url, wait_until="domcontentloaded", timeout=30000)
 
-        # Wait for Gizlet web player iframe status indicator to hide.
+        # Wait for Gizlet web player iframe status indicator to hide (WASM can take 30-60s).
         with contextlib.suppress(Exception):
             await self._page.wait_for_function(
                 "() => { const el = document.getElementById('status'); return el && el.hidden; }",
-                timeout=25000,
+                timeout=65000,
             )
         if self.cfg.boot_wait_sec > 0:
             await asyncio.sleep(self.cfg.boot_wait_sec)
@@ -114,7 +124,65 @@ class WebPlayerBackend(GameBackend):
                 }
         self._cdp = await self._context.new_cdp_session(self._page)
 
-    async def next_frame(self, timeout_sec: float = 5.0) -> FramePacket:
+    async def start_capture(self, output_path: Path) -> dict[str, Any]:
+        if not self.cfg.capture_video or self._cdp is None:
+            return {"supported": False}
+        if shutil.which("ffmpeg") is None:
+            return {"supported": False, "error": "ffmpeg not found in PATH"}
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path = output_path.resolve()
+
+        vf_parts: list[str] = ["scale=trunc(iw/2)*2:trunc(ih/2)*2"]
+
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-use_wallclock_as_timestamps",
+            "1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "-i",
+            "-",
+            "-vf",
+            ",".join(vf_parts),
+            "-fps_mode",
+            "vfr",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "18",
+            "-movflags",
+            "+faststart",
+            str(out_path),
+        ]
+        self._ffmpeg_proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        self._capture_output_path = out_path
+        self._screencast_frames = 0
+        self._screencast_active = True
+        self._capture_task = asyncio.create_task(
+            self._capture_loop(), name="web-player-capture"
+        )
+        return {
+            "supported": True,
+            "mode": "cdp_screenshot_ffmpeg",
+            "video_path": str(out_path),
+        }
+
+    async def _grab_cdp_frame(self, timeout_sec: float = 5.0) -> FramePacket:
         assert self._cdp is not None
         params: dict[str, Any] = {"format": "jpeg", "quality": 85}
         if self._clip is not None:
@@ -133,6 +201,77 @@ class WebPlayerBackend(GameBackend):
             height=img.height,
             jpeg_bytes=jpeg,
         )
+
+    async def _capture_loop(self) -> None:
+        target_interval = 1.0 / max(5, min(30, int(self.cfg.stream_fps)))
+        while self._screencast_active and self._cdp is not None:
+            t0 = time.perf_counter()
+            try:
+                pkt = await self._grab_cdp_frame(timeout_sec=3.0)
+                self._latest_frame = pkt
+                self._frame_event.set()
+                proc = self._ffmpeg_proc
+                if proc is not None and proc.stdin is not None and not proc.stdin.closed:
+                    if pkt.jpeg_bytes:
+                        proc.stdin.write(pkt.jpeg_bytes)
+                        proc.stdin.flush()
+                        self._screencast_frames += 1
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                await asyncio.sleep(0.05)
+                continue
+            rem = target_interval - (time.perf_counter() - t0)
+            if rem > 0.002:
+                await asyncio.sleep(rem)
+
+    async def stop_capture(self) -> dict[str, Any]:
+        if not self._screencast_active and self._ffmpeg_proc is None:
+            return {"supported": False}
+        self._screencast_active = False
+        if self._capture_task is not None:
+            self._capture_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._capture_task
+            self._capture_task = None
+        proc = self._ffmpeg_proc
+        self._ffmpeg_proc = None
+        err_text = ""
+        if proc is not None:
+            if proc.stdin is not None and not proc.stdin.closed:
+                with contextlib.suppress(Exception):
+                    proc.stdin.close()
+            try:
+                _, stderr_bytes = proc.communicate(timeout=15)
+                err_text = stderr_bytes.decode("utf-8", errors="ignore").strip()
+            except Exception:
+                proc.kill()
+        out_path = self._capture_output_path
+        self._capture_output_path = None
+        ok = out_path is not None and out_path.exists() and out_path.stat().st_size > 0
+        res: dict[str, Any] = {
+            "supported": ok,
+            "frames": self._screencast_frames,
+            "video_path": str(out_path) if out_path else "",
+            "bytes": out_path.stat().st_size if ok and out_path else 0,
+        }
+        if err_text:
+            res["ffmpeg_stderr"] = err_text
+        return res
+
+    async def next_frame(self, timeout_sec: float = 5.0) -> FramePacket:
+        if self._screencast_active:
+            if self._frame_event.is_set() and self._latest_frame is not None:
+                self._frame_event.clear()
+                return self._latest_frame
+            try:
+                await asyncio.wait_for(self._frame_event.wait(), timeout=min(1.0, timeout_sec))
+                self._frame_event.clear()
+                if self._latest_frame is not None:
+                    return self._latest_frame
+            except TimeoutError:
+                pass
+        return await self._grab_cdp_frame(timeout_sec=timeout_sec)
 
     async def _pulse_key_async(self, key: str, hold_ms: int) -> None:
         assert self._page is not None
@@ -209,6 +348,7 @@ class WebPlayerBackend(GameBackend):
                 task.add_done_callback(self._tap_tasks.discard)
 
     async def stop(self) -> None:
+        await self.stop_capture()
         for task in list(self._tap_tasks):
             task.cancel()
         self._tap_tasks.clear()
@@ -217,6 +357,10 @@ class WebPlayerBackend(GameBackend):
                 with contextlib.suppress(Exception):
                     await self._page.keyboard.up(key)
             self._held_keys.clear()
+        if self._context is not None:
+            with contextlib.suppress(Exception):
+                await self._context.close()
+            self._context = None
         if self._browser is not None:
             with contextlib.suppress(Exception):
                 await self._browser.close()

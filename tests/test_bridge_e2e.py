@@ -1,9 +1,10 @@
-"""End-to-end test of GamePilotLoop against a real local Mock GizletBridge HTTP + WS server."""
+"""End-to-end test of GamePilotLoop against a Mock GizletBridge (auth + 24B WS envelope)."""
 from __future__ import annotations
 
 import asyncio
 import io
 import json
+import struct
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -58,7 +59,24 @@ def _jpeg_frame(color: tuple[int, int, int]) -> bytes:
     return buf.getvalue()
 
 
+def test_decode_gizlet_bridge_24byte_ws_envelope() -> None:
+    backend = GizletBridgeBackend(BackendConfig())
+    jpg = _jpeg_frame((10, 90, 200))
+    envelope = struct.pack("<QQII", 42, 1735600000123, 160, 120) + jpg
+    pkt = backend._decode_ws_message(envelope)
+    assert pkt is not None
+    assert pkt.seq == 42
+    assert pkt.timestamp_ms == 1735600000123
+    assert pkt.width == 160
+    assert pkt.height == 120
+    assert pkt.jpeg_bytes == jpg
+
+
 async def test_full_loop_against_mock_gizlet_bridge(tmp_path: Path) -> None:
+    expected_token = "test-bridge-secret-token-243"
+    token_file = tmp_path / "bridge.token"
+    token_file.write_text(expected_token + "\n", encoding="utf-8")
+
     events: list[tuple[str, dict]] = []
     frame_idx = {"n": 0}
     frames = [
@@ -74,6 +92,12 @@ async def test_full_loop_against_mock_gizlet_bridge(tmp_path: Path) -> None:
         def log_message(self, fmt: str, *args: object) -> None:
             pass
 
+        def _check_auth(self) -> bool:
+            if self.headers.get("Authorization") != f"Bearer {expected_token}":
+                self._send_json({"error": "unauthorized"}, 401)
+                return False
+            return True
+
         def _json_body(self) -> dict:
             n = int(self.headers.get("Content-Length", "0"))
             return json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
@@ -87,25 +111,35 @@ async def test_full_loop_against_mock_gizlet_bridge(tmp_path: Path) -> None:
             self.wfile.write(raw)
 
         def do_GET(self) -> None:
+            if not self._check_auth():
+                return
             if self.path.startswith("/stream/frame"):
                 idx = frame_idx["n"]
                 frame_idx["n"] += 1
                 jpg = frames[min(idx, len(frames) - 1)]
                 self.send_response(200)
                 self.send_header("Content-Type", "image/jpeg")
-                self.send_header("X-Frame-Seq", str(idx + 1))
+                self.send_header("X-Gizlet-Frame-Seq", str(idx + 1))
+                self.send_header("X-Gizlet-Timestamp-Ms", str(1735600000000 + idx * 33))
                 self.send_header("Content-Length", str(len(jpg)))
                 self.end_headers()
                 self.wfile.write(jpg)
             elif self.path == "/apps":
-                self._send_json({"apps": [{"id": "io.gizlet.element", "running": True}]})
+                self._send_json({"installed": [], "sessions": [], "running": []})
             else:
                 self._send_json({"error": "not found"}, 404)
 
         def do_POST(self) -> None:
+            if not self._check_auth():
+                return
             body = self._json_body()
             events.append((self.path, body))
-            self._send_json({"ok": True, "path": self.path})
+            if self.path == "/apps/launch":
+                self._send_json(
+                    {"session_id": "sess-1", "app_id": body["app_id"], "mode": "native"}
+                )
+            else:
+                self._send_json({"ok": True, "path": self.path})
 
     server = HTTPServer(("127.0.0.1", 0), MockBridgeHandler)
     port = server.server_address[1]
@@ -120,6 +154,7 @@ async def test_full_loop_against_mock_gizlet_bridge(tmp_path: Path) -> None:
             backend=BackendConfig(
                 type="gizlet-bridge",
                 endpoint=f"http://127.0.0.1:{port}",
+                token_file=str(token_file),
                 app_id="io.gizlet.element",
                 boot_wait_sec=0.0,
                 capture_video=True,
@@ -150,6 +185,10 @@ async def test_full_loop_against_mock_gizlet_bridge(tmp_path: Path) -> None:
         assert "/capture/stop" in paths_hit
         assert "/apps/stop" in paths_hit
         assert "/input/state" in paths_hit or "/input/action" in paths_hit
+
+        cap_bodies = [b for p, b in events if p == "/capture/start"]
+        assert cap_bodies and "output_dir" in cap_bodies[0]
+        assert cap_bodies[0]["output_dir"].endswith("bridge_capture")
 
         # Verify all downstream artifacts exist and are valid.
         assert (run_dir / "meta.json").is_file()

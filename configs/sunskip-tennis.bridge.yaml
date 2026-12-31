@@ -3,14 +3,16 @@ duration_sec: 90
 
 backend:
   type: gizlet-bridge
-  endpoint: http://127.0.0.1:7890
-  app_id: gizlet.io/idy/sunskip-tennis
+  endpoint: http://127.0.0.1:17777
+  app_id: io.gizlet.idy.sunskip-tennis
   stream_width: 448
   stream_height: 336
   stream_fps: 20
   target_fps: 60
   time_scale: 0.4       # Play at 0.4x clock (~7-10 visual decisions per rally shot), replay at 1.0x!
   capture_video: true
+  capture_audio: true
+  mute_local_audio: true
 
 reflex:
   width: 448

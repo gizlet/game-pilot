@@ -126,9 +126,14 @@ def export_highlight_clips(
     pre_sec: float = 3.0,
     post_sec: float = 4.0,
 ) -> list[Path]:
-    """Slice raw_capture.mp4 around every timestamp in highlights.jsonl using ffmpeg."""
+    """Slice captured MP4 around every timestamp in highlights.jsonl using ffmpeg."""
     rdir = Path(run_dir).expanduser().resolve()
-    src_video = Path(video_path).expanduser().resolve() if video_path else rdir / "raw_capture.mp4"
+    if video_path:
+        src_video = Path(video_path).expanduser().resolve()
+    elif (rdir / "bridge_capture" / "video.mp4").exists():
+        src_video = rdir / "bridge_capture" / "video.mp4"
+    else:
+        src_video = rdir / "raw_capture.mp4"
     hl_file = rdir / "highlights.jsonl"
     if not src_video.exists():
         raise FileNotFoundError(f"Capture video not found: {src_video}")

@@ -8,9 +8,9 @@ Dual-brain AI game player and headless 60fps capture agent for [Gizlet OS](https
 
 ```text
 Game Backend (100% background, zero focus stealing)
-  ├── GizletBridgeBackend   HTTP/WS client for gizlet/macos GizletBridge (Topic #243)
+  ├── GizletBridgeBackend   HTTP/WS client for gizlet/macos GizletBridge v0.16.16+ (Bearer auth, 24B WS envelope)
   ├── GzfrHeadlessBackend   Direct gizlet-game-host runner (GZVI v1 136B + GZFR v1 32B RGBA)
-  └── WebPlayerBackend      Headless Chromium / Playwright for gizlet.io/play/...
+  └── WebPlayerBackend      Headless Chromium / Playwright + CDP screencast MP4 for gizlet.io/play/...
           │
           ├──▶ 0.5 ms Visual Sentinel (NumPy stuck & scene-change detector)
           ├──▶ System-1 Local Reflex (Fixed Qwen3.5-4B-MLX-4bit, single-forward logit scoring)
@@ -18,8 +18,9 @@ Game Backend (100% background, zero focus stealing)
           │
           ▼
 Session Outputs (./runs/<name>/)
-  ├── raw_capture.mp4       60fps clean gameplay + game audio (when bridge/headless capture on)
-  ├── inputs.jsonl          Exact logical gamepad telemetry for 3D handheld button-sync animations
+  ├── bridge_capture/       GizletBridge 60fps H.264/HEVC video.mp4 + host-clock inputs.jsonl + recording.json
+  ├── raw_capture.mp4       WebPlayer CDP screencast / headless FFmpeg H.264 MP4 capture
+  ├── inputs.jsonl          Session logical gamepad telemetry
   ├── highlights.jsonl      Timestamped highlight markers (`game-pilot export-clips` slices MP4s)
   ├── journal.md            First-person playtest notes for commentary/scripts
   ├── contact_sheet.jpg     Visual summary grid of the run
@@ -68,6 +69,7 @@ Configure `brain.type` in YAML or pass `--brain`:
 - `codex` — OpenAI Codex CLI (`codex exec -i <filmstrip.jpg> -o <out.txt> -`)
 - `claude` — Claude Code CLI (`claude -p --output-format text ...`)
 - `gemini` — Gemini CLI (`gemini -p ...`)
+- `local-mlx` — Built-in offline Apple Silicon strategist reusing `Qwen3.5-4B-MLX-4bit` (great for turn-based card/puzzle games like *Summit Table* Texas Hold'em with zero external CLI required)
 - `custom` — Any local CLI via `command_template` with `{prompt_file}`, `{image_file}`, `{output_file}`, `{model}` placeholders
 - `none` — Pure System-1 local reflex mode
 
@@ -75,7 +77,7 @@ Configure `brain.type` in YAML or pass `--brain`:
 
 - **`GZVI` v1 (`src/game_pilot/protocols/gzvi.py`)**: Exact 136-byte little-endian seqlock virtual gamepad file matching `gizlet/device-input` v2.4.0 (`GIZLET_VIRTUAL_INPUT`).
 - **`GZFR` v1 (`src/game_pilot/protocols/gzfr.py`)**: Exact 32-byte little-endian header + raw RGBA8 frame stream matching `gizlet/skill` `gizlet-game-host` (`GIZLET_HEADLESS=1`).
-- **`GizletBridge` (`src/game_pilot/backends/gizlet_bridge.py`)**: Full HTTP/WS client for `gizlet/macos` background launch, `ScreenCaptureKit` video stream, exclusive audio 60fps capture, and logical gamepad injection.
+- **`GizletBridge` (`src/game_pilot/backends/gizlet_bridge.py`)**: Full HTTP/WS client for `gizlet/macos` (`v0.16.16+`) with automatic Bearer token loading (`--token`, `GIZLET_BRIDGE_TOKEN`, or `bridge.token`), Unix-socket or `127.0.0.1:17777` loopback transport, 24-byte LE WebSocket binary frame envelope decoding, background launch (`headless` or `ScreenCaptureKit`), exclusive audio 60fps capture (`output_dir`), and logical gamepad injection.
 
 ## Development
 
