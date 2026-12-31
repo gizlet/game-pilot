@@ -259,3 +259,73 @@ async def test_web_player_stop_capture_flushes_valid_mp4(tmp_path: Path) -> None
     )
     assert probe.returncode == 0
     assert "h264" in probe.stdout
+
+
+def test_web_player_audio_mux_and_atempo_chain(tmp_path: Path) -> None:
+    import math
+    import shutil
+    import struct
+    import subprocess
+
+    from game_pilot.backends.web_player import WebPlayerBackend, _build_atempo_chain
+    from game_pilot.config import BackendConfig
+
+    assert _build_atempo_chain(3.333333).startswith("atempo=2.0,atempo=1.6666")
+    assert _build_atempo_chain(0.25) == "atempo=0.5,atempo=0.500000"
+
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        pytest.skip("ffmpeg/ffprobe not available")
+
+    mp4_path = tmp_path / "clip.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=160x120:r=30:d=1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(mp4_path),
+        ],
+        check=True,
+    )
+    pcm_path = tmp_path / "clip.pcm"
+    sr = 48000
+    samples = bytearray()
+    for i in range(sr):
+        v = int(12000 * math.sin(2.0 * math.pi * 440.0 * i / sr))
+        samples.extend(struct.pack("<hh", v, v))
+    pcm_path.write_bytes(bytes(samples))
+
+    backend = WebPlayerBackend(BackendConfig(type="web-player", time_scale=0.30))
+    backend._active_time_scale = 0.30
+    backend._audio_sample_rate = sr
+    backend._audio_mode = "virtual_clock"
+    backend._audio_peak = 0.37
+    mux_res = backend._mux_audio_into_mp4(mp4_path, pcm_path)
+    assert mux_res["captured"] is True
+    assert mux_res["sample_rate"] == 48000
+
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,codec_name",
+            "-of",
+            "csv=p=0",
+            str(mp4_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "h264" in probe.stdout
+    assert "aac" in probe.stdout
