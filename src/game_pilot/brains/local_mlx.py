@@ -55,35 +55,36 @@ class LocalMlxStrategist(Strategist):
             f"当前目标：{current_goal}\n"
             f"最近动作：{recent_actions}\n"
             f"最近笔记：\n{recent_notes}\n\n"
-            "请仔细阅读画面中的中文文字、扑克牌面（如果有）、以及黄色高亮选中了哪个按钮，"
+            "请仔细阅读画面中的中文文字、扑克牌面（如果有）、以及黄色高亮框目前停在哪个按钮上，"
             "然后严格只输出一个 JSON 对象（不要代码块、不要多余文字）：\n"
             "{\n"
-            '  "seen": "简述当前画面处于什么界面、黄色高亮在哪个按钮上、你的手牌和公共牌是什么",\n'
+            '  "highlighted": "当前黄色高亮按钮上的完整文字'
+            '（例如 自己玩 / 弃牌 / 过牌 / 跟注 1,600 / 加注 / 返回）",\n'
+            '  "want": "你这一步真正想点击的按钮文字（若未轮到你操作则写 等待）",\n'
             '  "goal": "下一步简短目标",\n'
             '  "mode": "menu|play|fold|call|raise|wait",\n'
             '  "macro": [{"buttons": ["按键名"], "presses": ["按键名"], "duration_ms": 90}],\n'
             '  "highlight_title": "若出现大底池/全下/获胜等高光填短标题，否则空字符串",\n'
-            '  "journal_note": "一句话记录牌局观察与操作理由"\n'
+            '  "journal_note": "一句话记录你看到的底牌、公共牌、底池以及操作理由"\n'
             "}\n"
-            "按键选择规则（非常重要，禁止照抄模板，必须按画面决定）：\n"
-            "- 如果画面在『真人联网』/『联机』/『设置』/『排名』等非单人牌桌界面："
-            '只按 ["b"] 返回！\n'
-            "- 如果画面在主菜单且黄色高亮已经在『自己玩』或单人开局按钮上："
-            '直接按 ["a"]，不要乱按方向键！\n'
-            "- 如果画面显示『正在思考』『正在发牌』『跳过动画』或未轮到你行动："
-            "macro 必须为 []（等待）。\n"
-            "- 如果画面弹出『确认全下？』（左『返回』、右『确认全下』）：\n"
-            "  * 手牌强（大对子/两对/三条/顺子/同花/顶对强踢脚）想接全下："
-            '若高亮在左『返回』则依次按 ["right"] 再按 ["a"]；\n'
-            "  * 手牌弱（高牌/小散牌）不想全下："
-            '直接按 ["b"] 取消弹窗，下一轮立刻按 ["left"] 再按 ["a"] 弃牌！\n'
-            "- 如果轮到你在牌桌底部三选一"
-            "（左『弃牌』、中『过牌/跟注/全下跟注』、右『下注/加注』）：\n"
-            '  * 默认高亮通常在中间按钮；想选左边『弃牌』就输出两步 ["left"] 然后 ["a"]；\n'
-            '  * 想选中间『过牌/跟注』就直接输出一步 ["a"]；\n'
-            '  * 拿到强牌想选右边『下注/加注』就输出两步 ["right"] 然后 ["a"]；\n'
-            '  * 若已进入调整加注金额界面，按 ["a"] 确认下注额或 ["b"] 返回。\n'
-            "- buttons 只能是：up, down, left, right, a, b, x, y, l1, r1, start, select。"
+            "铁律（必须严格遵守）：\n"
+            "1. 如果画面显示『正在思考』『正在发牌』『跳过动画』或未轮到你行动："
+            'want="等待"，macro=[]。\n'
+            "2. 如果画面在『真人联网』/『联机』/『设置』等非单人界面：macro 只输出按 b 返回。\n"
+            "3. 最重要！先对比 highlighted 和 want：\n"
+            "   - 如果黄色高亮【已经】停在你想要的按钮上（highlighted == want，"
+            "例如黄色高亮已经在『弃牌』上且你想弃牌，或已经在『自己玩』上）："
+            '绝对不要按 left/right，必须只按一步 ["a"] 立刻确认！\n'
+            "   - 如果黄色高亮不在你想要的按钮上"
+            "（例如高亮在中间『跟注』而你想选左边『弃牌』）："
+            "按 left 移到左边并按 a 确认"
+            "（必须在 macro 数组里写两个独立对象，先 left 再 a，"
+            "不要把两个键塞进同一个 buttons 数组）。\n"
+            "   - 如果高亮在中间而你拿到强牌想选右边『下注/加注』："
+            "在 macro 里写两个独立对象，先 right 再 a。\n"
+            "4. 若弹出『确认全下？』（左『返回』、右『确认全下』）：手牌弱直接按 b 取消弹窗；"
+            "手牌极强（大对子/两对/三条/顺子/同花）则切到右『确认全下』再按 a。\n"
+            "5. buttons 每次只能放 1 个按键名：up/down/left/right/a/b/x/y/l1/r1/start/select。"
         )
 
     def _plan_sync(
@@ -150,11 +151,41 @@ class LocalMlxStrategist(Strategist):
         data = extract_json_object(text)
         if not data:
             return None
-        return parse_strategy_plan(
+        plan = parse_strategy_plan(
             text,
             fallback_goal=current_goal,
             latency_ms=latency_ms,
         )
+        # Safety post-processing for edge-triggered UIs:
+        # 1) Split combined ["left", "a"] into sequential [left] -> [a] steps.
+        # 2) If highlighted == want (non-empty) and the model emitted a stray direction,
+        #    confirm directly with ["a"].
+        from game_pilot.types import MacroStep
+
+        normalized: list[MacroStep] = []
+        for step in plan.macro:
+            if len(step.buttons) > 1 and "a" in step.buttons:
+                for b in step.buttons:
+                    normalized.append(
+                        MacroStep(buttons=[b], presses=[b], duration_ms=step.duration_ms)
+                    )
+            else:
+                normalized.append(step)
+
+        hl = str(data.get("highlighted") or "").strip()
+        want = str(data.get("want") or "").strip()
+        if (
+            hl
+            and want
+            and want != "等待"
+            and (hl == want or want in hl or hl in want)
+            and normalized
+            and normalized[0].buttons in (["left"], ["right"], ["up"], ["down"])
+        ):
+            normalized = [MacroStep(buttons=["a"], presses=["a"], duration_ms=90)]
+
+        plan.macro = normalized
+        return plan
 
     async def plan(
         self,
