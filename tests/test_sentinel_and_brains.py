@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from game_pilot.analytics import analyze_run
 from game_pilot.brains import HistoryFrame
 from game_pilot.brains.cli import (
     CliStrategist,
@@ -161,3 +162,21 @@ def test_local_mlx_strategist_builder_and_prompt() -> None:
     )
     assert "Summit Table" in prompt
     assert "确认全下" in prompt
+
+
+def test_analyze_run_computes_visual_and_control_math(tmp_path: Path) -> None:
+    kf = tmp_path / "keyframes"
+    kf.mkdir()
+    Image.new("RGB", (160, 120), (20, 90, 210)).save(kf / "f0.jpg")
+    Image.new("RGB", (160, 120), (230, 180, 40)).save(kf / "f1.jpg")
+    (tmp_path / "meta.json").write_text('{"game":"Demo","duration_sec":10.0}', encoding="utf-8")
+    (tmp_path / "inputs.jsonl").write_text(
+        '{"buttons":["left"]}\n{"buttons":["right"]}\n{"buttons":["a"]}\n',
+        encoding="utf-8",
+    )
+    rep = analyze_run(tmp_path)
+    assert rep["frames_analyzed"] == 2
+    assert rep["visual_math"]["temporal_motion_flux"] > 10.0
+    assert rep["control_math"]["distinct_combos"] == 3
+    assert rep["control_math"]["action_entropy_bits"] > 1.5
+    assert (tmp_path / "analytics.json").is_file()

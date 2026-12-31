@@ -11,6 +11,7 @@ from pathlib import Path
 from PIL import Image
 
 from game_pilot import __version__
+from game_pilot.analytics import analyze_run
 from game_pilot.backends import GameBackend
 from game_pilot.backends.gizlet_bridge import GizletBridgeBackend
 from game_pilot.backends.gzfr_headless import GzfrHeadlessBackend
@@ -157,6 +158,12 @@ def _cmd_check_clis(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_analyze(args: argparse.Namespace) -> int:
+    report = analyze_run(args.run_dir, video_path=args.video)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="game-pilot",
@@ -212,6 +219,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_cli = sub.add_parser("check-clis", help="Check which local AI CLIs are available in PATH")
     p_cli.set_defaults(func=_cmd_check_clis)
+
+    p_ana = sub.add_parser(
+        "analyze",
+        help="Compute visual/color/motion/control mathematical metrics for a recorded run",
+    )
+    p_ana.add_argument("--run-dir", required=True, help="Session output directory")
+    p_ana.add_argument("--video", help="Optional override path to source MP4")
+    p_ana.set_defaults(func=_cmd_analyze)
 
     return parser
 

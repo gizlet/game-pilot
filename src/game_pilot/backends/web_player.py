@@ -35,13 +35,114 @@ BUTTON_TO_KEY: dict[str, str] = {
     "start": "KeyP",
 }
 
+# Injected into every frame & child iframe before game code runs so `backend.time_scale < 1.0`
+# smoothly slows down requestAnimationFrame / performance.now / Date.now (for Emscripten WASM
+# and JS canvas games) without slowing initial page boot (activated via __gpSetTimeScale).
+_TIME_SCALE_INIT_SCRIPT = r"""
+(() => {
+  if (window.__gpClockInstalled) return;
+  window.__gpClockInstalled = true;
+
+  const origPerfNow = performance.now.bind(performance);
+  const origDateNow = Date.now.bind(Date);
+  const origRAF = window.requestAnimationFrame.bind(window);
+  const origCancelRAF = window.cancelAnimationFrame.bind(window);
+
+  let scale = 1.0;
+  let lastRealPerf = origPerfNow();
+  let virtualPerf = lastRealPerf;
+  let lastRealDate = origDateNow();
+  let virtualDate = lastRealDate;
+
+  function syncClocks() {
+    const rp = origPerfNow();
+    const dp = Math.max(0, rp - lastRealPerf);
+    virtualPerf += dp * scale;
+    lastRealPerf = rp;
+
+    const rd = origDateNow();
+    const dd = Math.max(0, rd - lastRealDate);
+    virtualDate += dd * scale;
+    lastRealDate = rd;
+  }
+
+  performance.now = function() {
+    syncClocks();
+    return virtualPerf;
+  };
+
+  Date.now = function() {
+    syncClocks();
+    return Math.floor(virtualDate);
+  };
+
+  let nextId = 1;
+  const pending = new Map();
+  let acc = 0.0;
+  let pumping = false;
+
+  function pump(_realTs) {
+    syncClocks();
+    if (pending.size === 0) {
+      pumping = false;
+      return;
+    }
+    acc += scale;
+    if (acc >= 1.0 - 1e-6) {
+      acc -= 1.0;
+      if (acc > 1.0) acc = 0.0;
+      const batch = Array.from(pending.entries());
+      pending.clear();
+      for (const [, cb] of batch) {
+        try {
+          cb(virtualPerf);
+        } catch (err) {
+          setTimeout(() => { throw err; }, 0);
+        }
+      }
+    }
+    if (pending.size > 0) {
+      origRAF(pump);
+    } else {
+      pumping = false;
+    }
+  }
+
+  window.requestAnimationFrame = function(cb) {
+    const id = nextId++;
+    pending.set(id, cb);
+    if (!pumping) {
+      pumping = true;
+      origRAF(pump);
+    }
+    return id;
+  };
+
+  window.cancelAnimationFrame = function(id) {
+    pending.delete(id);
+    return origCancelRAF(id);
+  };
+
+  window.__gpSetTimeScale = function(nextScale) {
+    syncClocks();
+    const s = Number(nextScale);
+    scale = (Number.isFinite(s) && s > 0) ? Math.max(0.05, Math.min(4.0, s)) : 1.0;
+    acc = 0.0;
+    return scale;
+  };
+
+  window.__gpGetTimeScale = function() { return scale; };
+})();
+"""
+
 
 class WebPlayerBackend(GameBackend):
     """Drives a gizlet.io/play/... web cartridge inside headless Chromium via Playwright.
 
     Zero focus stealing, cross-platform, and ready to test immediately against live
     WASM games (Elements, Fishon, Dungeon Six, Sunskip Tennis, Baseline Atlas, etc.).
-    Supports real-time MP4 recording via Chromium CDP `Page.startScreencast` -> system `ffmpeg`.
+    Supports `backend.time_scale < 1.0` slow-motion AI play with automatic FFmpeg
+    time-remapping back to smooth 1.0x real-time H.264 MP4 output.
     """
 
     def __init__(self, config: BackendConfig) -> None:
@@ -62,6 +163,23 @@ class WebPlayerBackend(GameBackend):
         self._capture_task: asyncio.Task[None] | None = None
         self._latest_frame: FramePacket | None = None
         self._frame_event = asyncio.Event()
+        self._active_time_scale: float = 1.0
+
+    async def _apply_time_scale_all_frames(self, scale: float) -> int:
+        if self._page is None:
+            return 0
+        applied = 0
+        for frame in self._page.frames:
+            with contextlib.suppress(Exception):
+                ok = await frame.evaluate(
+                    "(s) => typeof window.__gpSetTimeScale === 'function' "
+                    "? window.__gpSetTimeScale(s) : null",
+                    scale,
+                )
+                if ok is not None:
+                    applied += 1
+        self._active_time_scale = scale if applied > 0 else 1.0
+        return applied
 
     async def start(self) -> None:
         if not self.cfg.url:
@@ -83,6 +201,7 @@ class WebPlayerBackend(GameBackend):
                 "--enable-webgl",
                 "--ignore-gpu-blocklist",
                 "--autoplay-policy=no-user-gesture-required",
+                "--mute-audio",
             ],
         }
         if self.cfg.chrome_path and Path(self.cfg.chrome_path).exists():
@@ -92,8 +211,11 @@ class WebPlayerBackend(GameBackend):
             viewport={"width": 640, "height": 760},
             device_scale_factor=1,
         )
+        if self.cfg.time_scale and abs(float(self.cfg.time_scale) - 1.0) > 1e-3:
+            await self._context.add_init_script(_TIME_SCALE_INIT_SCRIPT)
+
         self._page = await self._context.new_page()
-        await self._page.goto(self.cfg.url, wait_until="domcontentloaded", timeout=30000)
+        await self._page.goto(self.cfg.url, wait_until="domcontentloaded", timeout=60000)
 
         # Wait for Gizlet web player iframe status indicator to hide (WASM can take 30-60s).
         with contextlib.suppress(Exception):
@@ -104,12 +226,16 @@ class WebPlayerBackend(GameBackend):
         if self.cfg.boot_wait_sec > 0:
             await asyncio.sleep(self.cfg.boot_wait_sec)
 
-        # Optional initial A taps to get past title/character screens if configured.
+        # Optional initial A taps to get past title/character screens at normal 1.0x speed.
         for _ in range(max(0, int(self.cfg.boot_taps_a))):
             await self._page.keyboard.down("KeyK")
             await asyncio.sleep(0.13)
             await self._page.keyboard.up("KeyK")
             await asyncio.sleep(1.0)
+
+        # Engage slow-motion virtual clock across page & child game iframes once in-game.
+        if self.cfg.time_scale and abs(float(self.cfg.time_scale) - 1.0) > 1e-3:
+            await self._apply_time_scale_all_frames(float(self.cfg.time_scale))
 
         screen = self._page.locator("section.screen")
         if await screen.count() > 0:
@@ -133,7 +259,13 @@ class WebPlayerBackend(GameBackend):
         output_path.parent.mkdir(parents=True, exist_ok=True)
         out_path = output_path.resolve()
 
-        vf_parts: list[str] = ["scale=trunc(iw/2)*2:trunc(ih/2)*2"]
+        # When running in slow-mo (e.g. time_scale=0.35), remap wall-clock PTS back to
+        # smooth 1.0x real-time playback speed: setpts=(PTS-STARTPTS)*time_scale.
+        scale = self._active_time_scale
+        vf_parts: list[str] = [
+            f"setpts=(PTS-STARTPTS)*{scale:.6f}",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        ]
 
         cmd = [
             "ffmpeg",
@@ -179,6 +311,8 @@ class WebPlayerBackend(GameBackend):
         return {
             "supported": True,
             "mode": "cdp_screenshot_ffmpeg",
+            "time_scale": scale,
+            "playback_speedup": round(1.0 / scale, 2),
             "video_path": str(out_path),
         }
 
@@ -242,7 +376,7 @@ class WebPlayerBackend(GameBackend):
                 with contextlib.suppress(Exception):
                     proc.stdin.close()
             try:
-                _, stderr_bytes = proc.communicate(timeout=15)
+                _, stderr_bytes = proc.communicate(timeout=20)
                 err_text = stderr_bytes.decode("utf-8", errors="ignore").strip()
             except Exception:
                 proc.kill()
@@ -252,6 +386,7 @@ class WebPlayerBackend(GameBackend):
         res: dict[str, Any] = {
             "supported": ok,
             "frames": self._screencast_frames,
+            "time_scale": self._active_time_scale,
             "video_path": str(out_path) if out_path else "",
             "bytes": out_path.stat().st_size if ok and out_path else 0,
         }
@@ -275,9 +410,12 @@ class WebPlayerBackend(GameBackend):
 
     async def _pulse_key_async(self, key: str, hold_ms: int) -> None:
         assert self._page is not None
+        # Stretch button hold duration proportionally in slow-mo so the game sees the same
+        # virtual hold duration as at 1.0x!
+        scaled_s = max(0.05, (hold_ms / 1000.0) / max(0.1, self._active_time_scale))
         try:
             await self._page.keyboard.down(key)
-            await asyncio.sleep(max(0.05, hold_ms / 1000.0))
+            await asyncio.sleep(min(1.5, scaled_s))
         finally:
             if key not in self._held_keys:
                 with contextlib.suppress(Exception):
