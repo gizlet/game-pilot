@@ -217,10 +217,10 @@ class WebPlayerBackend(GameBackend):
         self._page = await self._context.new_page()
         await self._page.goto(self.cfg.url, wait_until="domcontentloaded", timeout=60000)
 
-        # Wait for Gizlet web player iframe status indicator to hide (WASM can take 30-60s).
+        # Wait for Gizlet web player iframe status indicator to hide (fast if absent).
         with contextlib.suppress(Exception):
             await self._page.wait_for_function(
-                "() => { const el = document.getElementById('status'); return el && el.hidden; }",
+                "() => { const el = document.getElementById('status'); return !el || el.hidden; }",
                 timeout=65000,
             )
         if self.cfg.boot_wait_sec > 0:
@@ -238,6 +238,8 @@ class WebPlayerBackend(GameBackend):
             await self._apply_time_scale_all_frames(float(self.cfg.time_scale))
 
         screen = self._page.locator("section.screen")
+        if await screen.count() == 0:
+            screen = self._page.locator("canvas").first
         if await screen.count() > 0:
             box = await screen.bounding_box()
             if box:
@@ -415,7 +417,7 @@ class WebPlayerBackend(GameBackend):
         scaled_s = max(0.05, (hold_ms / 1000.0) / max(0.1, self._active_time_scale))
         try:
             await self._page.keyboard.down(key)
-            await asyncio.sleep(min(1.5, scaled_s))
+            await asyncio.sleep(min(3.0, scaled_s))
         finally:
             if key not in self._held_keys:
                 with contextlib.suppress(Exception):
